@@ -4,6 +4,12 @@
 # editor refuses to change a pipeline defined here. Change it in a pull
 # request like any other code. Harnesses and models are named from Origin's
 # deployment policy; a stage with no model runs its harness's default.
+#
+# One factory with several paths: Origin picks one from the task, and addresses
+# it as `builders.feature`, or `builders` for the default. Every path but trivial
+# runs what a merge needs; a person merges trivial work, because nothing checked
+# it. Feature has no tests stage because Cadence has no test suite: `verify`
+# already runs the one check it has.
 apiVersion: origin.dev/v1alpha1
 kind: Pipeline
 metadata:
@@ -11,6 +17,26 @@ metadata:
 spec:
   title: Builders
   description: Implement, then review. Review can send the work back twice before the run gives up.
+  paths:
+    - key: fix
+      title: Fix
+      default: true
+      useWhen: A bug or a contained change. Checked, verified and reviewed.
+    - key: feature
+      title: Feature
+      useWhen: New behaviour, or a change to how something works.
+      stages:
+        implement: { model: claude-opus-5, effort: high, timeout: 45m }
+        review: { effort: high }
+    - key: trivial
+      title: Trivial
+      useWhen: A wording or one-line change that needs no review.
+    - key: urgent
+      title: Urgent
+      useWhen: Production is broken now. The same checks as a fix, with more effort and one retry.
+      stages:
+        implement: { model: claude-opus-5, effort: max, maxRetries: 1 }
+        review: { effort: high }
   stages:
     - key: implement
       name: Implement
@@ -23,24 +49,28 @@ spec:
     - key: checks
       name: Checks
       kind: test
+      paths: [fix, feature, urgent]
       description: Type-check the working tree. No model, no opinion, no bill — and a reviewer that never spends a paragraph on a missing import.
       shell: bunx tsc --noEmit && bun run lint
       timeout: 10m
     - key: verify
       name: Verify
       kind: test
+      paths: [fix, feature, urgent]
       description: Runs the overbooking smoke test against the task database and keeps the output. A reviewer confirms rather than investigates.
       shell: mkdir -p $HOME/.origin/artifacts && bun --env-file=.env.local run verify.ts 2>&1 | tee $HOME/.origin/artifacts/verify.log
       timeout: 10m
     - key: readiness
       name: Readiness
       kind: test
+      paths: [fix, feature, urgent]
       description: What "ready to ship" means for Cadence. Never blocks; a failing check asks a person whether the change ships anyway.
       verification: readiness
       timeout: 5m
     - key: review
       name: Review
       kind: review
+      paths: [fix, feature, urgent]
       description: Review the working tree against the task. Check correctness and concurrency, not style.
       harness: codex
       timeout: 15m
